@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Player & Role Roster (Supabase)</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 20px; background: #0f172a; color: #f8fafc; min-height: 100vh; }
+    .container { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin-bottom: 4px; }
+    .sub { color: #94a3b8; font-size: 0.9rem; margin-bottom: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input, button {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid #334155;
+      background: #0f172a; color: #f8fafc; font-size: 0.95rem;
+    }
+    input { flex: 1; min-width: 140px; }
+    button { background: #3b82f6; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { background: #2563eb; }
+    button.secondary { background: #334155; }
+    button.danger { background: #ef4444; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .quick-roles { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+    .chip { background: #0f172a; border: 1px solid #475569; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; }
+    .chip:hover { border-color: #3b82f6; }
+    .list { display: grid; gap: 10px; margin-top: 12px; }
+    .item { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 12px; }
+    .name { font-weight: 600; }
+    .badge { display: inline-block; margin-left: 8px; font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; background: #1d4ed8; color: #dbeafe; }
+    .actions { display: flex; gap: 6px; }
+    .actions button { padding: 6px 10px; font-size: 0.82rem; }
+    .status { font-size: 0.85rem; color: #94a3b8; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🎮 Player & Role Roster</h1>
+    <div class="sub">เชื่อมต่อ Supabase: oihnypnlukipjwugywoa</div>
+
+    <div class="card">
+      <form id="playerForm" class="row">
+        <input id="playerName" type="text" placeholder="ชื่อผู้เล่น" required />
+        <input id="playerRole" type="text" placeholder="บทบาท (เช่น Tank, Healer, DPS)" required />
+        <button id="submitBtn" type="submit">เพิ่มผู้เล่น</button>
+        <button id="cancelEditBtn" type="button" class="secondary" style="display:none;">ยกเลิก</button>
+      </form>
+      <div class="quick-roles">
+        <span class="chip" data-role="Tank">🛡️ Tank</span>
+        <span class="chip" data-role="DPS">⚔️ DPS</span>
+        <span class="chip" data-role="Healer">💚 Healer</span>
+        <span class="chip" data-role="Support">✨ Support</span>
+        <span class="chip" data-role="Commander">👑 Commander</span>
+      </div>
+      <div id="statusMsg" class="status">พร้อมใช้งาน</div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <input id="searchInput" type="text" placeholder="ค้นหาชื่อหรือบทบาท..." />
+      </div>
+      <div id="playerList" class="list"></div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://oihnypnlukipjwugywoa.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_HRzxl_kSABNJv0CzRD65bw_9jMXLVbG';
+
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const form = document.getElementById('playerForm');
+    const nameInput = document.getElementById('playerName');
+    const roleInput = document.getElementById('playerRole');
+    const submitBtn = document.getElementById('submitBtn');
+    const cancelEditBtn = document.getElementById('cancelEditBtn');
+    const searchInput = document.getElementById('searchInput');
+    const listEl = document.getElementById('playerList');
+    const statusMsg = document.getElementById('statusMsg');
+
+    let players = [];
+    let editingId = null;
+
+    function setStatus(msg) {
+      statusMsg.textContent = msg;
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function render() {
+      const q = searchInput.value.trim().toLowerCase();
+      const filtered = players.filter(p =>
+        p.player_name.toLowerCase().includes(q) ||
+        p.role.toLowerCase().includes(q)
+      );
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div class="status">ยังไม่มีข้อมูลผู้เล่น</div>';
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(p => `
+        <div class="item">
+          <div>
+            <span class="name">${escapeHtml(p.player_name)}</span>
+            <span class="badge">${escapeHtml(p.role)}</span>
+          </div>
+          <div class="actions">
+            <button class="secondary" onclick="startEdit('${p.id}')">แก้ไข</button>
+            <button class="danger" onclick="deletePlayer('${p.id}')">ลบ</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function loadPlayers() {
+      setStatus('กำลังโหลดข้อมูล...');
+      const { data, error } = await sb
+        .from('players')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        setStatus('โหลดข้อมูลไม่สำเร็จ: ' + error.message);
+        return;
+      }
+      players = data || [];
+      setStatus(`โหลดแล้ว ${players.length} รายการ`);
+      render();
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const player_name = nameInput.value.trim();
+      const role = roleInput.value.trim();
+      if (!player_name || !role) return;
+
+      submitBtn.disabled = true;
+
+      if (editingId) {
+        const { error } = await sb
+          .from('players')
+          .update({ player_name, role })
+          .eq('id', editingId);
+
+        if (error) setStatus('แก้ไขไม่สำเร็จ: ' + error.message);
+        else {
+          setStatus('แก้ไขข้อมูลเรียบร้อย');
+          resetForm();
+          await loadPlayers();
+        }
+      } else {
+        const { error } = await sb
+          .from('players')
+          .insert([{ player_name, role }]);
+
+        if (error) setStatus('เพิ่มข้อมูลไม่สำเร็จ: ' + error.message);
+        else {
+          setStatus('เพิ่มผู้เล่นเรียบร้อย');
+          resetForm();
+          await loadPlayers();
+        }
+      }
+
+      submitBtn.disabled = false;
+    });
+
+    window.startEdit = function(id) {
+      const target = players.find(p => p.id === id);
+      if (!target) return;
+      editingId = id;
+      nameInput.value = target.player_name;
+      roleInput.value = target.role;
+      submitBtn.textContent = 'บันทึกการแก้ไข';
+      cancelEditBtn.style.display = 'inline-block';
+      nameInput.focus();
+    };
+
+    window.deletePlayer = async function(id) {
+      const { error } = await sb.from('players').delete().eq('id', id);
+      if (error) setStatus('ลบไม่สำเร็จ: ' + error.message);
+      else {
+        setStatus('ลบข้อมูลเรียบร้อย');
+        await loadPlayers();
+      }
+    };
+
+    function resetForm() {
+      editingId = null;
+      form.reset();
+      submitBtn.textContent = 'เพิ่มผู้เล่น';
+      cancelEditBtn.style.display = 'none';
+    }
+
+    cancelEditBtn.addEventListener('click', resetForm);
+    searchInput.addEventListener('input', render);
+
+    document.querySelectorAll('.chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        roleInput.value = chip.dataset.role;
+      });
+    });
+
+    sb.channel('players-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, () => {
+        loadPlayers();
+      })
+      .subscribe();
+
+    loadPlayers();
+  </script>
+</body>
+</html>
